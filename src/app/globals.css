@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+/* Pitch Fuel is a light slate + emerald theme by design (Phase 1). */
+:root {
+  color-scheme: light;
+}
+
+body {
+  font-family:
+    ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
