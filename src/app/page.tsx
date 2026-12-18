@@ -7,6 +7,7 @@ import CoachCard from "@/components/CoachCard";
 import DayTypeSelector from "@/components/DayTypeSelector";
 import MacroBars from "@/components/MacroBars";
 import MealTracker from "@/components/MealTracker";
+import QuickAddBanner from "@/components/QuickAddBanner";
 import SettingsPanel from "@/components/SettingsPanel";
 import StatsGrid from "@/components/StatsGrid";
 import TrendChart from "@/components/TrendChart";
@@ -22,6 +23,7 @@ import {
   sumMeals,
   todayKey,
 } from "@/lib/algorithm";
+import { parseQuickAddParams, quickAddParamKeys } from "@/lib/quickAdd";
 import { storage } from "@/lib/storage";
 import type {
   AppState,
@@ -29,6 +31,7 @@ import type {
   DayType,
   MealEntry,
   MealPreset,
+  QuickAddItem,
   Settings,
   WeightEntry,
 } from "@/types";
@@ -51,6 +54,9 @@ export default function Home() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Pending Quick Add actions parsed from the URL after mount (client-only,
+  // so no hydration mismatch). Nothing is saved until the user confirms.
+  const [quickAddQueue, setQuickAddQueue] = useState<QuickAddItem[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,6 +64,12 @@ export default function Home() {
       if (cancelled) return;
       setState(loaded);
       setSelectedDate(todayKey());
+      setQuickAddQueue(
+        parseQuickAddParams(
+          new URLSearchParams(window.location.search),
+          todayKey(),
+        ),
+      );
     });
     return () => {
       cancelled = true;
@@ -208,6 +220,94 @@ export default function Home() {
     setSelectedDate(todayKey());
   }
 
+  /**
+   * Resolves the first queued Quick Add item (confirm or dismiss) and
+   * strips its parameters from the URL immediately, so a refresh can never
+   * re-propose an already resolved action. When another item is still
+   * queued the shared `date` parameter is kept for it.
+   */
+  function resolveQuickAddItem(confirmed: boolean) {
+    const [item, ...rest] = quickAddQueue;
+    if (item === undefined) return;
+
+    if (confirmed && item.kind === "meal") {
+      const meal: MealEntry = { ...item.meal, id: createId("meal") };
+      updateState((current) => {
+        const existing = current.dailyLogs.find(
+          (entry) => entry.date === item.date,
+        );
+        const merged: DailyLog = {
+          date: item.date,
+          dayType: existing?.dayType ?? "REST",
+          weightKg: existing?.weightKg ?? null,
+          meals: [...(existing?.meals ?? []), meal],
+        };
+        return {
+          ...current,
+          dailyLogs: [
+            ...current.dailyLogs.filter((entry) => entry.date !== item.date),
+            merged,
+          ].sort((a, b) => a.date.localeCompare(b.date)),
+        };
+      });
+      setSelectedDate(item.date);
+    } else if (confirmed && item.kind === "weight") {
+      // Upsert per date, same semantics as the manual weigh-in form.
+      upsertDailyLog(item.date, { weightKg: item.weightKg });
+      setSelectedDate(item.date);
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    for (const key of quickAddParamKeys(item, rest.length > 0)) {
+      params.delete(key);
+    }
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${query === "" ? "" : `?${query}`}${window.location.hash}`,
+    );
+    setQuickAddQueue(rest);
+  }
+
+  /**
+   * Applies an edited weigh-in atomically: when the date changes, the
+   * weight moves to the new day while meals and day type of both days are
+   * preserved. Duplicate/future dates are rejected by WeightHistory.
+   */
+  function handleEditWeight(
+    originalDate: string,
+    date: string,
+    weightKg: number,
+  ) {
+    updateState((current) => {
+      const byDate = new Map(current.dailyLogs.map((entry) => [entry.date, entry]));
+      if (date !== originalDate) {
+        const original = byDate.get(originalDate);
+        if (original !== undefined) {
+          byDate.set(originalDate, { ...original, weightKg: null });
+        }
+      }
+      const target = byDate.get(date);
+      byDate.set(date, {
+        date,
+        dayType: target?.dayType ?? "REST",
+        weightKg,
+        meals: target?.meals ?? [],
+      });
+      return {
+        ...current,
+        dailyLogs: [...byDate.values()].sort((a, b) =>
+          a.date.localeCompare(b.date),
+        ),
+      };
+    });
+  }
+
+  function handleDeleteWeight(date: string) {
+    upsertDailyLog(date, { weightKg: null });
+  }
+
   return (
     <main className="mx-auto w-full max-w-xl px-4 pb-10 pt-5">
       <header className="mb-5 flex items-start justify-between gap-3">
@@ -236,6 +336,15 @@ export default function Home() {
         >
           {saveError}
         </p>
+      )}
+
+      {quickAddQueue.length > 0 && (
+        <QuickAddBanner
+          item={quickAddQueue[0]}
+          remaining={quickAddQueue.length}
+          onConfirm={() => resolveQuickAddItem(true)}
+          onDismiss={() => resolveQuickAddItem(false)}
+        />
       )}
 
       <section
@@ -359,7 +468,11 @@ export default function Home() {
           <h3 className="mb-1 mt-4 text-sm font-semibold text-slate-800">
             Pesate recenti
           </h3>
-          <WeightHistory entries={weightEntries} />
+          <WeightHistory
+            entries={weightEntries}
+            onEditWeight={handleEditWeight}
+            onDeleteWeight={handleDeleteWeight}
+          />
         </section>
 
         <section

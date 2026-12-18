@@ -106,3 +106,33 @@ export interface CoachEvaluation {
   /** Suggested change to the cumulative calorie offset: +150, -150 or 0. */
   suggestedOffsetDelta: number;
 }
+
+/* ------------------------------------------------------------------ */
+/* Quick Add URL actions (Phase 2)                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One pending action parsed from Quick Add query parameters
+ * (`src/lib/quickAdd.ts`). Meal and weight items are only proposals: the
+ * UI persists them after explicit user confirmation. Error items carry a
+ * user-readable Italian message and can never be saved.
+ */
+export type QuickAddItem =
+  | {
+      kind: "meal";
+      /** Local date key the meal belongs to. */
+      date: string;
+      meal: Omit<MealEntry, "id">;
+    }
+  | {
+      kind: "weight";
+      /** Local date key the weigh-in belongs to. */
+      date: string;
+      weightKg: number;
+    }
+  | {
+      kind: "error";
+      /** Which action the invalid parameters belonged to. */
+      source: "meal" | "weight";
+      message: string;
+    };
