@@ -270,6 +270,44 @@ export default function Home() {
     setQuickAddQueue(rest);
   }
 
+  /**
+   * Applies an edited weigh-in atomically: when the date changes, the
+   * weight moves to the new day while meals and day type of both days are
+   * preserved. Duplicate/future dates are rejected by WeightHistory.
+   */
+  function handleEditWeight(
+    originalDate: string,
+    date: string,
+    weightKg: number,
+  ) {
+    updateState((current) => {
+      const byDate = new Map(current.dailyLogs.map((entry) => [entry.date, entry]));
+      if (date !== originalDate) {
+        const original = byDate.get(originalDate);
+        if (original !== undefined) {
+          byDate.set(originalDate, { ...original, weightKg: null });
+        }
+      }
+      const target = byDate.get(date);
+      byDate.set(date, {
+        date,
+        dayType: target?.dayType ?? "REST",
+        weightKg,
+        meals: target?.meals ?? [],
+      });
+      return {
+        ...current,
+        dailyLogs: [...byDate.values()].sort((a, b) =>
+          a.date.localeCompare(b.date),
+        ),
+      };
+    });
+  }
+
+  function handleDeleteWeight(date: string) {
+    upsertDailyLog(date, { weightKg: null });
+  }
+
   return (
     <main className="mx-auto w-full max-w-xl px-4 pb-10 pt-5">
       <header className="mb-5 flex items-start justify-between gap-3">
@@ -430,7 +468,11 @@ export default function Home() {
           <h3 className="mb-1 mt-4 text-sm font-semibold text-slate-800">
             Pesate recenti
           </h3>
-          <WeightHistory entries={weightEntries} />
+          <WeightHistory
+            entries={weightEntries}
+            onEditWeight={handleEditWeight}
+            onDeleteWeight={handleDeleteWeight}
+          />
         </section>
 
         <section

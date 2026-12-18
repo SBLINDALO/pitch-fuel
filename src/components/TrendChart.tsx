@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import {
+  addDaysToKey,
   formatDecimalIt,
   movingAverageSeries,
 } from "@/lib/algorithm";
@@ -9,6 +11,15 @@ import type { WeightEntry } from "@/types";
 interface TrendChartProps {
   entries: readonly WeightEntry[];
 }
+
+type ChartRange = 14 | 30 | 90 | "all";
+
+const RANGES: readonly { value: ChartRange; label: string }[] = [
+  { value: 14, label: "14 gg" },
+  { value: 30, label: "30 gg" },
+  { value: 90, label: "90 gg" },
+  { value: "all", label: "Tutto" },
+];
 
 const WIDTH = 320;
 const HEIGHT = 160;
@@ -19,15 +30,58 @@ const PADDING_BOTTOM = 14;
 /**
  * Pure-SVG weight chart: faint dots for daily weigh-ins, emerald line for
  * the 7-weigh-in moving average. No chart library, per project principles.
+ *
+ * The range selector filters by calendar days ending at the *last
+ * weigh-in* (not today), so the chart never goes blank just because the
+ * user skipped a few days. The moving average is computed on the full
+ * history first and only then filtered, so the line at the left edge of a
+ * short range still reflects the weigh-ins before it.
  */
 export default function TrendChart({ entries }: TrendChartProps) {
-  const series = movingAverageSeries(entries);
+  const [range, setRange] = useState<ChartRange>(30);
+  const fullSeries = movingAverageSeries(entries);
+  const lastPoint = fullSeries[fullSeries.length - 1];
+  const series =
+    range === "all" || lastPoint === undefined
+      ? fullSeries
+      : fullSeries.filter(
+          (point) => point.date >= addDaysToKey(lastPoint.date, -(range - 1)),
+        );
+
+  const selector = (
+    <div
+      role="group"
+      aria-label="Intervallo del grafico"
+      className="mb-2 flex gap-1"
+    >
+      {RANGES.map((option) => (
+        <button
+          key={String(option.value)}
+          type="button"
+          aria-pressed={range === option.value}
+          onClick={() => setRange(option.value)}
+          className={`min-h-9 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+            range === option.value
+              ? "bg-emerald-600 text-white"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+          }`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
 
   if (series.length < 2) {
     return (
-      <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">
-        Registra almeno 2 pesate per vedere il grafico del trend.
-      </p>
+      <div>
+        {selector}
+        <p className="rounded-xl bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">
+          {fullSeries.length < 2
+            ? "Registra almeno 2 pesate per vedere il grafico del trend."
+            : "Meno di 2 pesate in questo intervallo: prova un periodo più lungo."}
+        </p>
+      </div>
     );
   }
 
@@ -52,6 +106,7 @@ export default function TrendChart({ entries }: TrendChartProps) {
 
   return (
     <figure>
+      {selector}
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         className="h-auto w-full"
